@@ -1,0 +1,86 @@
+name: Trivy scan and summarize
+description: Run Trivy with an optional .trivyignore.yaml, fail on scanner errors, and summarize findings.
+
+inputs:
+  label:
+    description: Human-readable heading for the job summary (e.g. "Dependencies & secrets" or an image name).
+    required: true
+  scan-type:
+    description: Trivy scan type ("fs" or "image").
+    required: true
+  target:
+    description: Path (for fs) or image reference (for image) to scan.
+    required: true
+  scanners:
+    description: Comma-separated Trivy scanners (e.g. "vuln,secret" or "vuln").
+    default: vuln
+  mode:
+    description: "gate (fail on HIGH/CRITICAL vulns), report (record findings without failing), or vendor (informational only)."
+    default: gate
+
+outputs:
+  has-findings:
+    description: '"true" when HIGH/CRITICAL vulns or any secrets were found, else "false".'
+    value: ${{ steps.eval.outputs.has-findings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare ignore file
+      id: ignore
+      shell: bash
+      run: |
+        if [ -f .trivyignore.yaml ]; then
+          echo "file=.trivyignore.yaml" >> "$GITHUB_OUTPUT"
+        else
+          printf 'vulnerabilities: []\n' > "${RUNNER_TEMP}/empty-trivyignore.yaml"
+          echo "file=${RUNNER_TEMP}/empty-trivyignore.yaml" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Scan repository with Trivy
+      if: inputs.scan-type == 'fs'
+      id: trivy-fs
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        scan-type: fs
+        scan-ref: ${{ inputs.target }}
+        scanners: ${{ inputs.scanners }}
+        ignore-unfixed: true
+        format: json
+        output: ${{ runner.temp }}/trivy-report.json
+        exit-code: "0"
+        trivyignores: ${{ steps.ignore.outputs.file }}
+
+    - name: Scan image with Trivy
+      if: inputs.scan-type == 'image'
+      id: trivy-image
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ inputs.target }}
+        scanners: ${{ inputs.scanners }}
+        ignore-unfixed: true
+        format: json
+        output: ${{ runner.temp }}/trivy-report.json
+        exit-code: "0"
+        trivyignores: ${{ steps.ignore.outputs.file }}
+
+    - name: Record scanner error
+      if: failure() && (steps.trivy-fs.outcome == 'failure' || steps.trivy-image.outcome == 'failure')
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+      run: |
+        {
+          echo "### ${LABEL}: scan error"
+          echo "Trivy exited with an error. Check the step logs — do **not** add a \`.trivyignore.yaml\` exception."
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Summarize and evaluate
+      id: eval
+      shell: bash
+      env:
+        LABEL: ${{ inputs.label }}
+        MODE: ${{ inputs.mode }}
+        SCANNERS: ${{ inputs.scanners }}
+        REPORT_PATH: ${{ runner.temp }}/trivy-report.json
+      run: python3 "${{ github.action_path }}/evaluate.py"

@@ -1,0 +1,6 @@
+# Exceptions for the Security check. Each needs a reason and an expiry date at most 90 days out.
+# Example:
+#   - id: CVE-2026-12345
+#     statement: No fixed release yet; not reachable from the network.
+#     expired_at: 2027-03-01
+vulnerabilities: []

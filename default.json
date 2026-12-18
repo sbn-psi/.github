@@ -1,0 +1,56 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "sbn-psi Tier 1 default: weekly grouped minor/patch updates on Mondays, majors held on the Dependency Dashboard, CVEs immediate.",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "America/Phoenix",
+  "schedule": [
+    "before 7am on monday"
+  ],
+  "minimumReleaseAge": "7 days",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "description": "Open security fixes right away instead of waiting for Monday or the 7-day soak window.",
+    "enabled": true,
+    "schedule": [
+      "at any time"
+    ],
+    "minimumReleaseAge": null,
+    "dependencyDashboardApproval": false,
+    "labels": [
+      "dependencies",
+      "security"
+    ]
+  },
+  "prConcurrentLimit": 3,
+  "labels": [
+    "dependencies"
+  ],
+  "dependencyDashboardHeader": "This issue tracks dependency and Docker image updates managed by Renovate using the shared [sbn-psi defaults](https://github.com/sbn-psi/.github). Major updates wait here until someone checks a box to open a PR. See the shared README if you want to change this repo's update schedule or ignore a package.",
+  "prBodyNotes": [
+    "Opened by Renovate using the shared [sbn-psi/.github](https://github.com/sbn-psi/.github) config. If the CI checks are green, this is ready to review and merge."
+  ],
+  "packageRules": [
+    {
+      "description": "Group all non-major updates into one PR so Mondays are a single review.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch"
+    },
+    {
+      "description": "Hold major updates on the Dependency Dashboard instead of opening noisy PRs.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

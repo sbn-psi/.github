@@ -1,0 +1,43 @@
+# Standard sbn-psi CI workflow.
+# Runs the shared security & baseline image scan from https://github.com/sbn-psi/.github
+#
+# When it runs:
+#   - On every pull request and every push to the default branch.
+#   - Every Monday at 7:00 AM Tucson time (opens one GitHub issue if it fails, closes it when green).
+#   - Anytime manually from the repository's Actions tab ("Run workflow").
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "0 14 * * 1" # Mondays, 7:00 AM Tucson time (UTC-7 year-round)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  security:
+    # Calls the shared workflow pinned to @v1. Automatically scans:
+    #   1. Dependencies & leaked secrets (recursively across the repo).
+    #   2. Any Dockerfile at the repo root and any Compose files (builds & scans them).
+    # Optional inputs (add a "with:" block below if needed):
+    #   fail-on-vuln: false   -> report-only while cleaning up an existing CVE backlog
+    #   scan-images: false    -> skip Docker discovery/builds
+    #   build / built-images / third-party-images -> override for non-standard Docker layouts
+    uses: sbn-psi/.github/.github/workflows/security.yml@v1
+    permissions:
+      contents: read
+      issues: write
+
+  # Optional: add a "test" job below whenever this repo has automated tests.
+  # test:
+  #   runs-on: ubuntu-latest
+  #   permissions:
+  #     contents: read
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #       with:
+  #         persist-credentials: false
+  #     - run: npm ci && npm test

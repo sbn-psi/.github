@@ -1,0 +1,384 @@
+# Shared security & baseline check for every sbn-psi repo.
+#
+# Caller repos invoke this from .github/workflows/ci.yml (see examples/ci.yml).
+# Optional: add .trivyignore.yaml at the repo root only if you need temporary dated exceptions.
+#
+# What it does:
+#   1. Scans the repo recursively for vulnerable packages (HIGH/CRITICAL with a fix) and secrets
+#      (all severities) with Trivy.
+#   2. Emits non-blocking warnings for unpinned or wildcard-pinned lines in requirements*.txt.
+#   3. Auto-discovers Compose files and a root Dockerfile (unless overridden via inputs), builds
+#      each discovered target individually using argument arrays, verifies the image exists
+#      locally, and scans built images (vulns + secrets) and third-party images (informational).
+#   4. Emits a notice if nested Dockerfiles exist outside Compose/root so nothing is silently missed.
+#   5. On scheduled runs, opens/updates/closes one issue ("Security scan is failing") for failures
+#      or report-only findings, ignoring cancelled runs.
+
+name: Security
+
+on:
+  workflow_call:
+    inputs:
+      fail-on-vuln:
+        description: "Fail the check on fixable HIGH/CRITICAL vulnerabilities. Set false during initial backlog cleanup (secrets still fail)."
+        type: boolean
+        default: true
+      scan-images:
+        description: "Discover, build, and scan Dockerfiles / Compose images."
+        type: boolean
+        default: true
+      build:
+        description: "Optional override command to build repo images (required when built-images is set)."
+        type: string
+        default: ""
+      built-images:
+        description: "Optional JSON list of images produced by 'build' (e.g. '[\"app:ci\"]')."
+        type: string
+        default: ""
+      third-party-images:
+        description: "Optional JSON list of third-party images to pull and scan (e.g. '[\"mongo:7.0.50\"]')."
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  repo:
+    name: Dependencies and secrets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has-findings: ${{ steps.scan.outputs.has-findings }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Warn on unpinned Python requirements
+        shell: python3 {0}
+        run: |
+          import pathlib, re
+          for path in sorted(pathlib.Path(".").rglob("requirements*.txt")):
+              if ".git" in path.parts or "node_modules" in path.parts:
+                  continue
+              for idx, raw in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+                  line = raw.split("#", 1)[0].strip()
+                  if not line or line.startswith(("-", "git+", "http://", "https://")):
+                      continue
+                  spec = line.split(";", 1)[0].strip()
+                  pkg = re.split(r"[<>=!~;\s@]", spec, 1)[0]
+                  if "@" in spec:
+                      continue
+                  if "==" not in spec:
+                      print(f"::warning file={path},line={idx}::Unpinned dependency '{pkg}' — Trivy and Renovate work best with exact pins (==) or a lockfile.")
+                      continue
+                  version = spec.split("==", 1)[1].strip()
+                  if "*" in version:
+                      print(f"::warning file={path},line={idx}::Wildcard-pinned dependency '{pkg}=={version}' — use an exact version or a lockfile.")
+
+      - name: Scan repository
+        id: scan
+        uses: sbn-psi/.github/.github/actions/trivy-scan@v1
+        with:
+          label: Dependencies & secrets
+          scan-type: fs
+          target: .
+          scanners: vuln,secret
+          mode: ${{ inputs.fail-on-vuln && 'gate' || 'report' }}
+
+  discover:
+    name: Discover images
+    if: inputs.scan-images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      built-targets: ${{ steps.scan.outputs.built_targets }}
+      third-party-images: ${{ steps.scan.outputs.third_party_images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find Dockerfiles and Compose images
+        id: scan
+        env:
+          IN_BUILD: ${{ inputs.build }}
+          IN_BUILT_IMAGES: ${{ inputs.built-images }}
+          IN_THIRD_PARTY_IMAGES: ${{ inputs.third-party-images }}
+        shell: python3 {0}
+        run: |
+          import json, os, pathlib, subprocess, sys
+
+          build_override = os.environ["IN_BUILD"].strip()
+          raw_built = os.environ["IN_BUILT_IMAGES"].strip()
+          raw_third_party = os.environ["IN_THIRD_PARTY_IMAGES"].strip()
+
+          built_override = json.loads(raw_built) if raw_built else None
+          third_party_override = json.loads(raw_third_party) if raw_third_party else None
+
+          if built_override is not None and not isinstance(built_override, list):
+              sys.exit("Input 'built-images' must be a JSON array of image names.")
+          if third_party_override is not None and not isinstance(third_party_override, list):
+              sys.exit("Input 'third-party-images' must be a JSON array of image names.")
+          if built_override and not build_override:
+              sys.exit("Input 'build' is required when 'built-images' is non-empty.")
+          if build_override and not built_override:
+              sys.exit("Input 'built-images' is required when 'build' is provided.")
+
+          discovered_targets = []
+          discovered_third_party_images = []
+          covered_dockerfiles = set()
+
+          if built_override is None or third_party_override is None:
+              compose_names = {"compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"}
+              compose_files = [
+                  p for p in sorted(pathlib.Path(".").rglob("*.y*ml"))
+                  if p.name in compose_names and ".git" not in p.parts and "node_modules" not in p.parts
+              ]
+              for cf in compose_files:
+                  proc = subprocess.run(
+                      ["docker", "compose", "-f", str(cf), "config", "--format", "json"],
+                      capture_output=True, text=True,
+                  )
+                  if proc.returncode != 0:
+                      print(
+                          f"::error file={cf}::Failed to render {cf} with 'docker compose config' "
+                          "(often caused by a missing .env file). Make env_file optional, or pass "
+                          "explicit 'build' / 'built-images' / 'third-party-images' inputs."
+                      )
+                      if proc.stderr.strip():
+                          print(proc.stderr.strip(), file=sys.stderr)
+                      sys.exit(1)
+
+                  cfg = json.loads(proc.stdout)
+                  project = cfg.get("name") or cf.resolve().parent.name.lower()
+                  for svc_name, svc in (cfg.get("services") or {}).items():
+                      img = svc.get("image")
+                      build_cfg = svc.get("build")
+                      if build_cfg is not None:
+                          tag = img or f"{project}-{svc_name}:latest"
+                          discovered_targets.append({
+                              "kind": "compose",
+                              "image": tag,
+                              "file": str(cf),
+                              "service": svc_name,
+                          })
+                          if isinstance(build_cfg, dict) and not build_cfg.get("dockerfile_inline"):
+                              ctx = pathlib.Path(build_cfg.get("context") or cf.parent)
+                              df = build_cfg.get("dockerfile") or "Dockerfile"
+                              covered_dockerfiles.add((ctx / df).resolve())
+                      elif img:
+                          discovered_third_party_images.append(img)
+
+              root_df = pathlib.Path("Dockerfile")
+              if root_df.exists() and root_df.resolve() not in covered_dockerfiles:
+                  discovered_targets.append({
+                      "kind": "dockerfile",
+                      "image": "ci-local-image:latest",
+                      "dockerfile": str(root_df),
+                      "context": ".",
+                  })
+                  covered_dockerfiles.add(root_df.resolve())
+
+              if built_override is None:
+                  for df in sorted(pathlib.Path(".").rglob("Dockerfile*")):
+                      if not df.is_file() or ".git" in df.parts or "node_modules" in df.parts:
+                          continue
+                      if df.resolve() not in covered_dockerfiles:
+                          print(
+                              f"::notice file={df}::Uncovered Dockerfile found. "
+                              "Pass explicit 'build' and 'built-images' inputs if it should be scanned."
+                          )
+
+          if built_override is not None:
+              built_targets = [{"kind": "custom", "image": img, "label": img} for img in built_override]
+          else:
+              seen = set()
+              built_targets = []
+              for target in discovered_targets:
+                  key = (
+                      target["kind"],
+                      target["image"],
+                      target.get("file", ""),
+                      target.get("service", ""),
+                      target.get("dockerfile", ""),
+                      target.get("context", ""),
+                  )
+                  if key not in seen:
+                      seen.add(key)
+                      built_targets.append(target)
+              image_counts = {}
+              for target in built_targets:
+                  image_counts[target["image"]] = image_counts.get(target["image"], 0) + 1
+              for target in built_targets:
+                  if image_counts[target["image"]] > 1:
+                      src = f"{target['file']}:{target['service']}" if target["kind"] == "compose" else (target.get("dockerfile") or target["kind"])
+                      target["label"] = f"{target['image']} ({src})"
+                  else:
+                      target["label"] = target["image"]
+
+          built_names = {t["image"] for t in built_targets}
+          if third_party_override is not None:
+              third_party_images = third_party_override
+          else:
+              third_party_images = sorted(set(discovered_third_party_images) - built_names)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"built_targets={json.dumps(built_targets)}\n")
+              out.write(f"third_party_images={json.dumps(third_party_images)}\n")
+
+  built-image:
+    name: "Image: ${{ matrix.target.label }}"
+    needs: discover
+    if: inputs.scan-images && needs.discover.outputs.built-targets != '[]' && needs.discover.outputs.built-targets != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.discover.outputs.built-targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build discovered target
+        if: matrix.target.kind != 'custom'
+        env:
+          TARGET_JSON: ${{ toJSON(matrix.target) }}
+        shell: python3 {0}
+        run: |
+          import json, os, subprocess, sys
+          target = json.loads(os.environ["TARGET_JSON"])
+          if target["kind"] == "compose":
+              cmd = ["docker", "compose", "-f", target["file"], "build", target["service"]]
+          elif target["kind"] == "dockerfile":
+              cmd = ["docker", "build", "-f", target["dockerfile"], "-t", target["image"], target["context"]]
+          else:
+              sys.exit(f"Unsupported build target kind: {target['kind']!r}")
+          print("Running:", cmd)
+          subprocess.run(cmd, check=True)
+
+      - name: Build custom target
+        if: matrix.target.kind == 'custom'
+        run: ${{ inputs.build }}
+
+      - name: Verify built image exists locally
+        env:
+          IMAGE: ${{ matrix.target.image }}
+        run: |
+          if ! docker image inspect -- "$IMAGE" >/dev/null 2>&1; then
+            echo "::error::Expected locally built image '$IMAGE' was not found after build."
+            exit 1
+          fi
+
+      - name: Scan built image
+        id: scan
+        uses: sbn-psi/.github/.github/actions/trivy-scan@v1
+        with:
+          label: "Image `${{ matrix.target.label }}`"
+          scan-type: image
+          target: ${{ matrix.target.image }}
+          scanners: vuln,secret
+          mode: ${{ inputs.fail-on-vuln && 'gate' || 'report' }}
+
+      - name: Create findings marker (report-only scheduled runs)
+        if: github.event_name == 'schedule' && steps.scan.outputs.has-findings == 'true'
+        run: printf '1\n' > "${RUNNER_TEMP}/findings.marker"
+
+      - name: Upload findings marker (report-only scheduled runs)
+        if: github.event_name == 'schedule' && steps.scan.outputs.has-findings == 'true'
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: findings-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/findings.marker
+          retention-days: 1
+
+  third-party-image:
+    name: "3P Image: ${{ matrix.image }}"
+    needs: discover
+    if: inputs.scan-images && needs.discover.outputs.third-party-images != '[]' && needs.discover.outputs.third-party-images != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.discover.outputs.third-party-images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan third-party image
+        uses: sbn-psi/.github/.github/actions/trivy-scan@v1
+        with:
+          label: "Third-party image `${{ matrix.image }}`"
+          scan-type: image
+          target: ${{ matrix.image }}
+          scanners: vuln
+          mode: vendor
+
+  # GitHub only emails the owner of a scheduled run, so the team hears about failures (and
+  # report-only findings) through one issue. Watch the repo to receive those notifications.
+  weekly-issue:
+    name: Weekly issue
+    needs: [discover, repo, built-image, third-party-image]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Download built-image findings markers
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: findings-*
+          path: ${{ runner.temp }}/findings
+
+      - name: Sync weekly security issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAILED: ${{ contains(needs.*.result, 'failure') }}
+          CANCELLED: ${{ contains(needs.*.result, 'cancelled') }}
+          REPO_FINDINGS: ${{ needs.repo.outputs.has-findings }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$CANCELLED" = "true" ]; then
+            echo "A required job was cancelled; skipping weekly issue update."
+            exit 0
+          fi
+
+          image_findings=false
+          if [ -d "${RUNNER_TEMP}/findings" ] && [ -n "$(find "${RUNNER_TEMP}/findings" -type f -print -quit)" ]; then
+            image_findings=true
+          fi
+
+          title="Security scan is failing"
+          num=$(gh issue list --state open --limit 100 --search "\"$title\" in:title" \
+            --json number,title,author \
+            | jq -r --arg title "$title" '
+                [.[] | select(
+                  .title == $title and
+                  (.author.login == "github-actions" or .author.login == "app/github-actions" or .author.login == "github-actions[bot]")
+                )] | .[0].number // empty
+              ')
+
+          if [ "$FAILED" != "true" ] && [ "$REPO_FINDINGS" != "true" ] && [ "$image_findings" != "true" ]; then
+            [ -z "$num" ] || gh issue close "$num" --comment "The weekly security scan passed with no actionable findings: $RUN_URL"
+          else
+            if [ "$FAILED" = "true" ]; then
+              msg="The weekly security scan failed (see job summary for details): $RUN_URL"
+            else
+              msg="The weekly security scan is in report-only mode and found fixable HIGH/CRITICAL vulnerabilities (see job summary for details): $RUN_URL"
+            fi
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --body "$msg"
+            else
+              gh issue create --title "$title" --body "$msg"
+            fi
+          fi

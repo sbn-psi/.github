@@ -1,0 +1,10 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "sbn-psi Tier 2 preset: monthly grouped minor/patch updates (for repos without a full test suite). CVEs still open immediately.",
+  "extends": [
+    "github>sbn-psi/.github"
+  ],
+  "schedule": [
+    "before 7am on the first day of the month"
+  ]
+}
