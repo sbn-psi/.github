@@ -73,9 +73,7 @@ def render_summary(
     scanned_secrets: bool,
 ) -> str:
     heading = f"### {label}"
-    if mode == "vendor":
-        heading += " (informational — updated by Renovate)"
-    elif mode == "report":
+    if mode == "report":
         heading += " (report-only for vulnerabilities)"
 
     lines = [heading]
@@ -90,13 +88,7 @@ def render_summary(
             lines.append(f"\n*…and {len(secrets) - MAX_ROWS} more.*")
 
     if vulns:
-        if mode == "vendor":
-            lines.append(
-                f"\n**{len(vulns)} HIGH/CRITICAL finding(s)** with upstream fixes "
-                "(may not yet be shipped by the vendor). Reported without blocking PRs:\n"
-            )
-        else:
-            lines.append(f"\n**{len(vulns)} fixable HIGH/CRITICAL vulnerability(ies) found:**\n")
+        lines.append(f"\n**{len(vulns)} fixable HIGH/CRITICAL vulnerability(ies) found:**\n")
         lines.append("| Severity | ID | Package | Installed | Fixed | Target |\n|---|---|---|---|---|---|")
         for vuln in vulns[:MAX_ROWS]:
             lines.append(
@@ -118,7 +110,7 @@ def render_summary(
 def main() -> int:
     label = os.environ["LABEL"]
     mode = os.environ.get("MODE", "gate")
-    if mode not in {"gate", "report", "vendor"}:
+    if mode not in {"gate", "report"}:
         raise ValueError(f"Unsupported mode: {mode!r}")
 
     report_path = pathlib.Path(os.environ["REPORT_PATH"])
@@ -140,7 +132,7 @@ def main() -> int:
 
     scanners = {s.strip() for s in os.environ.get("SCANNERS", "vuln").split(",") if s.strip()}
     append_summary(render_summary(label, mode, vulns, secrets, scanned_secrets="secret" in scanners))
-    has_findings = bool(secrets or (vulns and mode != "vendor"))
+    has_findings = bool(secrets or vulns)
     write_output("has-findings", "true" if has_findings else "false")
 
     if secrets:

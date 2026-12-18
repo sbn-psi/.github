@@ -1,0 +1,11 @@
+// Renovate keeps the pinned GitHub Action commit SHAs in this shared repo
+// (.github/workflows/security.yml and .github/actions/trivy-scan/action.yml)
+// up to date automatically.
+//
+// Full guide: https://github.com/sbn-psi/.github
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>sbn-psi/.github",
+  ],
+}

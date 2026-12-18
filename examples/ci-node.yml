@@ -1,0 +1,42 @@
+# Starter CI workflow for Node / TypeScript repositories using npm.
+# Adjust node-version and scripts to match the repository's Dockerfile and package.json.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "0 14 * * 1" # Mondays, 7:00 AM Tucson time (UTC-7 year-round)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  security:
+    uses: sbn-psi/.github/.github/workflows/security.yml@v1
+    permissions:
+      contents: read
+      issues: write
+
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # Keep if date-formatting tests assume Tucson time instead of UTC.
+      TZ: America/Phoenix
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      # Keep only the scripts this repo defines (watch out: some repos map `npm test` to E2E).
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build

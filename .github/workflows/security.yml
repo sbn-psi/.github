@@ -7,9 +7,10 @@
 #   1. Scans the repo recursively for vulnerable packages (HIGH/CRITICAL with a fix) and secrets
 #      (all severities) with Trivy.
 #   2. Emits non-blocking warnings for unpinned or wildcard-pinned lines in requirements*.txt.
-#   3. Auto-discovers Compose files and a root Dockerfile (unless overridden via inputs), builds
-#      each discovered target individually using argument arrays, verifies the image exists
-#      locally, and scans built images (vulns + secrets) and third-party images (informational).
+#   3. Auto-discovers Compose build services and a root Dockerfile (unless overridden via inputs),
+#      builds each discovered target individually using argument arrays, verifies the image exists
+#      locally, and scans it (vulns + secrets). Pre-built third-party images are kept current by
+#      Renovate instead of scanned separately here.
 #   4. Emits a notice if nested Dockerfiles exist outside Compose/root so nothing is silently missed.
 #   5. On scheduled runs, opens/updates/closes one issue ("Security scan is failing") for failures
 #      or report-only findings, ignoring cancelled runs.
@@ -33,10 +34,6 @@ on:
         default: ""
       built-images:
         description: "Optional JSON list of images produced by 'build' (e.g. '[\"app:ci\"]')."
-        type: string
-        default: ""
-      third-party-images:
-        description: "Optional JSON list of third-party images to pull and scan (e.g. '[\"mongo:7.0.50\"]')."
         type: string
         default: ""
 
@@ -95,7 +92,6 @@ jobs:
       contents: read
     outputs:
       built-targets: ${{ steps.scan.outputs.built_targets }}
-      third-party-images: ${{ steps.scan.outputs.third_party_images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,32 +102,26 @@ jobs:
         env:
           IN_BUILD: ${{ inputs.build }}
           IN_BUILT_IMAGES: ${{ inputs.built-images }}
-          IN_THIRD_PARTY_IMAGES: ${{ inputs.third-party-images }}
         shell: python3 {0}
         run: |
           import json, os, pathlib, subprocess, sys
 
           build_override = os.environ["IN_BUILD"].strip()
           raw_built = os.environ["IN_BUILT_IMAGES"].strip()
-          raw_third_party = os.environ["IN_THIRD_PARTY_IMAGES"].strip()
 
           built_override = json.loads(raw_built) if raw_built else None
-          third_party_override = json.loads(raw_third_party) if raw_third_party else None
 
           if built_override is not None and not isinstance(built_override, list):
               sys.exit("Input 'built-images' must be a JSON array of image names.")
-          if third_party_override is not None and not isinstance(third_party_override, list):
-              sys.exit("Input 'third-party-images' must be a JSON array of image names.")
           if built_override and not build_override:
               sys.exit("Input 'build' is required when 'built-images' is non-empty.")
           if build_override and not built_override:
               sys.exit("Input 'built-images' is required when 'build' is provided.")
 
           discovered_targets = []
-          discovered_third_party_images = []
           covered_dockerfiles = set()
 
-          if built_override is None or third_party_override is None:
+          if built_override is None:
               compose_names = {"compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"}
               compose_files = [
                   p for p in sorted(pathlib.Path(".").rglob("*.y*ml"))
@@ -146,7 +136,7 @@ jobs:
                       print(
                           f"::error file={cf}::Failed to render {cf} with 'docker compose config' "
                           "(often caused by a missing .env file). Make env_file optional, or pass "
-                          "explicit 'build' / 'built-images' / 'third-party-images' inputs."
+                          "explicit 'build' and 'built-images' inputs."
                       )
                       if proc.stderr.strip():
                           print(proc.stderr.strip(), file=sys.stderr)
@@ -169,8 +159,6 @@ jobs:
                               ctx = pathlib.Path(build_cfg.get("context") or cf.parent)
                               df = build_cfg.get("dockerfile") or "Dockerfile"
                               covered_dockerfiles.add((ctx / df).resolve())
-                      elif img:
-                          discovered_third_party_images.append(img)
 
               root_df = pathlib.Path("Dockerfile")
               if root_df.exists() and root_df.resolve() not in covered_dockerfiles:
@@ -182,15 +170,14 @@ jobs:
                   })
                   covered_dockerfiles.add(root_df.resolve())
 
-              if built_override is None:
-                  for df in sorted(pathlib.Path(".").rglob("Dockerfile*")):
-                      if not df.is_file() or ".git" in df.parts or "node_modules" in df.parts:
-                          continue
-                      if df.resolve() not in covered_dockerfiles:
-                          print(
-                              f"::notice file={df}::Uncovered Dockerfile found. "
-                              "Pass explicit 'build' and 'built-images' inputs if it should be scanned."
-                          )
+              for df in sorted(pathlib.Path(".").rglob("Dockerfile*")):
+                  if not df.is_file() or ".git" in df.parts or "node_modules" in df.parts:
+                      continue
+                  if df.resolve() not in covered_dockerfiles:
+                      print(
+                          f"::notice file={df}::Uncovered Dockerfile found. "
+                          "Pass explicit 'build' and 'built-images' inputs if it should be scanned."
+                      )
 
           if built_override is not None:
               built_targets = [{"kind": "custom", "image": img, "label": img} for img in built_override]
@@ -219,15 +206,8 @@ jobs:
                   else:
                       target["label"] = target["image"]
 
-          built_names = {t["image"] for t in built_targets}
-          if third_party_override is not None:
-              third_party_images = third_party_override
-          else:
-              third_party_images = sorted(set(discovered_third_party_images) - built_names)
-
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"built_targets={json.dumps(built_targets)}\n")
-              out.write(f"third_party_images={json.dumps(third_party_images)}\n")
 
   built-image:
     name: "Image: ${{ matrix.target.label }}"
@@ -297,36 +277,11 @@ jobs:
           path: ${{ runner.temp }}/findings.marker
           retention-days: 1
 
-  third-party-image:
-    name: "3P Image: ${{ matrix.image }}"
-    needs: discover
-    if: inputs.scan-images && needs.discover.outputs.third-party-images != '[]' && needs.discover.outputs.third-party-images != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ${{ fromJSON(needs.discover.outputs.third-party-images) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Scan third-party image
-        uses: sbn-psi/.github/.github/actions/trivy-scan@v1
-        with:
-          label: "Third-party image `${{ matrix.image }}`"
-          scan-type: image
-          target: ${{ matrix.image }}
-          scanners: vuln
-          mode: vendor
-
   # GitHub only emails the owner of a scheduled run, so the team hears about failures (and
   # report-only findings) through one issue. Watch the repo to receive those notifications.
   weekly-issue:
     name: Weekly issue
-    needs: [discover, repo, built-image, third-party-image]
+    needs: [discover, repo, built-image]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:

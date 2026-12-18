@@ -1,0 +1,36 @@
+# Starter CI workflow for Python repositories using uv and pyproject.toml.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: "0 14 * * 1" # Mondays, 7:00 AM Tucson time (UTC-7 year-round)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  security:
+    uses: sbn-psi/.github/.github/workflows/security.yml@v1
+    permissions:
+      contents: read
+      issues: write
+
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Remove any tool the repository does not configure.
+      - run: uv run --locked ruff check .
+      - run: uv run --locked mypy .
+      - run: uv run --locked pytest

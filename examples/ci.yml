@@ -25,7 +25,7 @@ jobs:
     # Optional inputs (add a "with:" block below if needed):
     #   fail-on-vuln: false   -> report-only while cleaning up an existing CVE backlog
     #   scan-images: false    -> skip Docker discovery/builds
-    #   build / built-images / third-party-images -> override for non-standard Docker layouts
+    #   build / built-images -> override for non-standard Docker layouts
     uses: sbn-psi/.github/.github/workflows/security.yml@v1
     permissions:
       contents: read
