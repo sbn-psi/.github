@@ -1,0 +1,34 @@
+# Security check only
+# Runs the project's tests and the shared security check on every pull request,
+# on every push to the default branch, and early each Monday so advisories
+# published during the week reach the Dependency Dashboard.
+# Guide: https://github.com/sbn-psi/.github#adding-a-repository
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [$default-branch]
+  schedule:
+    - cron: "23 12 * * 1" # Monday 5:23 am Tucson time
+  workflow_dispatch: # lets anyone rerun it from the Actions tab
+
+permissions: {}
+
+jobs:
+  # No tests yet. Update PRs will be checked for security, not for whether the
+  # application still works. Use the Monthly or Quiet tier in renovate.json5
+  # until a test job from one of the other templates is added.
+
+  # The shared security check. Leave this job as it is: the scanning and
+  # reporting live once in sbn-psi/.github and update every project at once.
+  security:
+    uses: sbn-psi/.github/.github/workflows/security.yml@main
+    # The most the shared check may use. Its scan runs read-only; only its
+    # small reporting step writes the PR comment and the dashboard comment.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    with:
+      # Who is mentioned when the default branch has something new to act on.
+      notify: "@sbn-psi/psi-developers"

@@ -1,0 +1,8 @@
+{
+  "name": "Security check only",
+  "description": "The shared security check for a project that has no automated tests yet. Add tests before relying on update PRs.",
+  "categories": [],
+  "filePatterns": [
+    ".*"
+  ]
+}
