@@ -1,56 +1,59 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "sbn-psi Tier 1 default: weekly grouped minor/patch updates on Mondays, majors held on the Dependency Dashboard, CVEs immediate.",
+  "description": "Weekly dependency updates for sbn-psi projects.",
   "extends": [
     "config:recommended",
+    "docker:pinDigests",
     "helpers:pinGitHubActionDigests"
   ],
+  "ignorePresets": [":ignoreModulesAndTests"],
   "timezone": "America/Phoenix",
-  "schedule": [
-    "before 7am on monday"
-  ],
+  "schedule": ["* * * * 1"],
   "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "logLevelRemap": [
+    {
+      "matchMessage": "/did not have a releaseTimestamp, but as we're running with minimumReleaseAgeBehaviour=timestamp-optional/",
+      "newLogLevel": "info"
+    }
+  ],
+  "labels": ["dependencies"],
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
-    "description": "Open security fixes right away instead of waiting for Monday or the 7-day soak window.",
     "enabled": true,
-    "schedule": [
-      "at any time"
-    ],
+    "schedule": ["at any time"],
     "minimumReleaseAge": null,
     "dependencyDashboardApproval": false,
-    "labels": [
-      "dependencies",
-      "security"
-    ]
+    "groupName": null,
+    "groupSlug": null,
+    "labels": ["dependencies", "security"]
   },
-  "prConcurrentLimit": 3,
-  "labels": [
-    "dependencies"
-  ],
-  "dependencyDashboardHeader": "This issue tracks dependency and Docker image updates managed by Renovate using the shared [sbn-psi defaults](https://github.com/sbn-psi/.github). Major updates wait here until someone checks a box to open a PR. See the shared README if you want to change this repo's update schedule or ignore a package.",
+  "dependencyDashboard": {
+    "header": "Renovate opens routine, security and major updates automatically. A project can hold some upgrades here until someone ticks a box. The **Security check** comment below lists what is still open on the default branch. [How updates work](https://github.com/sbn-psi/.github#day-to-day)"
+  },
   "prBodyNotes": [
-    "Opened by Renovate using the shared [sbn-psi/.github](https://github.com/sbn-psi/.github) config. If the CI checks are green, this is ready to review and merge."
+    "Review the version changes and the project checks before merging. [How updates work](https://github.com/sbn-psi/.github#day-to-day)"
   ],
   "packageRules": [
     {
-      "description": "Group all non-major updates into one PR so Mondays are a single review.",
-      "matchUpdateTypes": [
-        "minor",
-        "patch",
-        "pin",
-        "pinDigest",
-        "digest"
-      ],
-      "groupName": "all non-major dependencies",
-      "groupSlug": "all-minor-patch"
+      "description": "Projects call the shared workflow from main, so a fix there reaches every project at once.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["sbn-psi/.github"],
+      "enabled": false
     },
     {
-      "description": "Hold major updates on the Dependency Dashboard instead of opening noisy PRs.",
-      "matchUpdateTypes": [
-        "major"
-      ],
-      "dependencyDashboardApproval": true
+      "description": "Review routine updates together.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch",
+      "fetchChangeLogs": "off"
+    },
+    {
+      "description": "A new Python interpreter gets its own PR, like a major upgrade, so it cannot hold up library or base image fixes.",
+      "matchPackageNames": ["python", "actions/python-versions"],
+      "matchUpdateTypes": ["minor"],
+      "groupName": "Python interpreter",
+      "groupSlug": "python-interpreter"
     }
   ]
 }

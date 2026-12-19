@@ -1,31 +1,28 @@
-// Renovate automatically opens PRs to keep dependencies, Dockerfiles, Compose images,
-// and GitHub Actions up to date. (This uses .json5 so we can include comments.)
+// Renovate automatically opens PRs to keep libraries, Dockerfiles, Compose images
+// and GitHub Actions up to date. (This file is .json5 so it can have comments.)
 //
 // Full team guide & shared rules: https://github.com/sbn-psi/.github
 //
-// What the shared "default" preset does in this repo:
-//   - Minor & patch updates: grouped into ONE PR every Monday before 7:00 AM Tucson time.
-//   - 7-day soak time: waits a week before proposing brand-new releases (dodges bad day-1 releases).
-//   - Major updates: do NOT open PRs automatically — they wait in the "Dependency Dashboard"
-//     issue until someone checks a box to create the PR.
-//   - Security fixes (CVEs): open immediately, bypassing the Monday schedule and 7-day soak.
-//   - GitHub Actions: pinned to exact commit SHAs for supply-chain safety.
+// What the shared preset does in this repo:
+//   - Security fixes: open immediately as their own PR, skipping the schedule and the 7-day wait.
+//   - Routine updates (minor, patch, refreshed image/action pins): grouped into ONE PR.
+//   - Major upgrades: each opens as its own PR, because it may need code changes.
+//   - 7-day wait: brand-new releases are proposed after a week (dodges bad day-1 releases).
+//   - Images and GitHub Actions: pinned to exact digests, so we scan exactly what runs.
 //
-// Available tiers (swap the line in "extends" below to change how noisy this repo is):
-//   - "github>sbn-psi/.github"                -> Tier 1: weekly grouped PR (best when repo has tests)
-//   - "github>sbn-psi/.github:monthly"        -> Tier 2: monthly grouped PR (1st of the month)
-//   - "github>sbn-psi/.github:dashboard-only" -> Tier 3: no routine PRs; everything waits on the
-//                                                Dependency Dashboard (CVEs still open immediately)
+// Tiers (swap the line in "extends" below to change how noisy this repo is):
+//   - "github>sbn-psi/.github"                -> Weekly: routine PR every Monday (best when the repo has tests)
+//   - "github>sbn-psi/.github:monthly"        -> Monthly: routine PR on the 1st of the month
+//   - "github>sbn-psi/.github:dashboard-only" -> Quiet: routine and major updates wait on the
+//                                                Dependency Dashboard (security fixes still open immediately)
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "github>sbn-psi/.github",
-  ],
+  "extends": ["github>sbn-psi/.github"],
 
-  // Optional: uncomment below to override a specific package in this repo only.
+  // Optional: rules for this repo only. They add to the shared rules.
   // "packageRules": [
   //   {
-  //     "description": "Hold back a package until we can test the upgrade manually.",
+  //     "description": "Hold back a package until we can test the upgrade by hand.",
   //     "matchPackageNames": ["example-package"],
   //     "enabled": false,
   //   },
