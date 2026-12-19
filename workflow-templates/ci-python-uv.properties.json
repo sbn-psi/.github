@@ -1,0 +1,10 @@
+{
+  "name": "CI for a Python project (uv)",
+  "description": "Tests with uv plus the shared security check.",
+  "categories": [
+    "Python"
+  ],
+  "filePatterns": [
+    "uv\\.lock$"
+  ]
+}
