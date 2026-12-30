@@ -1,0 +1,43 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 12 * * 1"
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+      - run: python3 -B -m unittest discover -s .github/security -v
+      - name: Check workflows and starter files
+        # actionlint 1.7.12 predates GitHub's reusable workflow identity fields.
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        with:
+          entrypoint: /bin/sh
+          args: >-
+            -c "actionlint -ignore '^property .workflow_(repository|sha). is not defined in object type' .github/workflows/*.yml workflow-templates/*.yml"
+      - name: Validate Renovate presets and starter configuration
+        uses: docker://ghcr.io/renovatebot/renovate:45.43.2@sha256:d07df53b6057cd53919e23d1c20938dd7d0fd35a2c557b9550ea73fafbe00346
+        with:
+          entrypoint: renovate-config-validator
+          args: --strict --no-global default.json monthly.json dashboard-only.json renovate.json5 examples/renovate.json5

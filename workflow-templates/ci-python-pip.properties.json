@@ -1,0 +1,10 @@
+{
+  "name": "CI for a Python project (pip)",
+  "description": "Tests with pip requirements files plus the shared security check.",
+  "categories": [
+    "Python"
+  ],
+  "filePatterns": [
+    "requirements.*\\.txt$"
+  ]
+}

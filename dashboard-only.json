@@ -1,8 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "sbn-psi Tier 3 preset: zero routine PRs; everything waits on the Dependency Dashboard. CVEs still open immediately.",
-  "extends": [
-    "github>sbn-psi/.github"
-  ],
+  "description": "Quiet: no routine or upgrade PRs open on their own; they wait on the Dependency Dashboard until someone ticks a box. Security fixes still open immediately.",
+  "extends": ["github>sbn-psi/.github"],
   "dependencyDashboardApproval": true
 }

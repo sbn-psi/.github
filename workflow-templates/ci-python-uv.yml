@@ -1,0 +1,49 @@
+# CI for a Python project (uv)
+# Runs the project's tests and the shared security check on every pull request,
+# on every push to the default branch, and early each Monday so advisories
+# published during the week reach the Dependency Dashboard.
+# Guide: https://github.com/sbn-psi/.github#adding-a-repository
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [$default-branch]
+  schedule:
+    - cron: "23 12 * * 1" # Monday 5:23 am Tucson time
+  workflow_dispatch: # lets anyone rerun it from the Actions tab
+
+permissions: {}
+
+jobs:
+  # The project's own tests. These are what make an update safe to merge.
+  # See https://github.com/sbn-psi/.github#hooking-up-project-tests
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      # Remove any tool the project does not configure.
+      - run: uv run --locked ruff check .
+      - run: uv run --locked pytest
+
+  # The shared security check. Leave this job as it is: the scanning and
+  # reporting live once in sbn-psi/.github and update every project at once.
+  security:
+    uses: sbn-psi/.github/.github/workflows/security.yml@main
+    # The most the shared check may use. Its scan runs read-only; only its
+    # small reporting step writes the PR comment and the dashboard comment.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    with:
+      # Who is mentioned when the default branch has something new to act on.
+      notify: "@sbn-psi/psi-developers"

@@ -1,0 +1,11 @@
+{
+  "name": "CI for a Node project (npm)",
+  "description": "Tests with npm plus the shared security check.",
+  "categories": [
+    "JavaScript",
+    "TypeScript"
+  ],
+  "filePatterns": [
+    "package-lock\\.json$"
+  ]
+}
